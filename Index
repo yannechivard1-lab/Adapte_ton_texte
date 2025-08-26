@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Adapte ton texte</title>
+<style>
+  :root {
+    --bleu-education: #1e5aa8;
+    --fond: #f7fbff;
+    --texte: #0b2545;
+    --carte: #fff;
+    --bords: 12px;
+  }
+  body { margin:0; font-family:system-ui, sans-serif; background:var(--fond); color:var(--texte); display:flex; flex-direction:column; min-height:100vh; }
+  header { background:var(--bleu-education); color:#fff; text-align:center; padding:1rem; font-size:1.5rem; font-weight:bold; }
+  main { flex:1; display:flex; flex-direction:column; align-items:center; justify-content:center; padding:1rem; gap:12px; }
+  .video-wrapper { width:100%; max-width:500px; aspect-ratio:3/4; border:2px solid var(--bleu-education); border-radius:12px; overflow:hidden; position:relative; }
+  video { width:100%; height:100%; object-fit:cover; }
+  .cadre { position:absolute; top:6%; left:6%; right:6%; bottom:6%; border:3px dashed rgba(255,255,255,0.9); border-radius:8px; pointer-events:none; }
+  .controls { display:flex; gap:10px; justify-content:center; flex-wrap:wrap; margin-top:12px; }
+  button { padding:8px 12px; border-radius:10px; border:1px solid var(--bleu-education); background:var(--carte); color:var(--bleu-education); cursor:pointer; }
+  .btn-primary { background:var(--bleu-education); color:#fff; border:none; }
+  .round { width:64px; height:64px; border-radius:50%; display:inline-flex; align-items:center; justify-content:center; font-size:22px; }
+  .diag { font-family:monospace; background:#eef6ff; padding:8px; border-radius:8px; max-height:140px; overflow:auto; width:100%; max-width:500px; }
+  footer { margin-top:12px; font-size:0.9rem; text-align:center; color:rgba(11,37,69,0.7); }
+</style>
+</head>
+<body>
+
+<header>Adapte ton texte</header>
+
+<main>
+  <div id="etat">Appuyez sur <strong>« Démarrer la caméra »</strong></div>
+
+  <div class="controls">
+    <button id="btnDemarrer" class="btn-primary">Démarrer la caméra</button>
+    <select id="selectCamera" style="display:none"></select>
+    <button id="btnToggleFacing" title="Basculer avant/arrière">🔄</button>
+    <button id="btnPleinEcran" title="Plein écran">⤢</button>
+  </div>
+
+  <div class="video-wrapper" id="videoBox">
+    <video id="video" playsinline autoplay muted></video>
+    <div class="cadre"></div>
+  </div>
+
+  <div style="display:flex; justify-content:center; margin-top:12px;">
+    <button id="btnCapture" class="round btn-primary" title="Prendre une photo">📸</button>
+  </div>
+
+  <div>
+    <strong>Diagnostic / journal</strong>
+    <pre id="diagnostic" class="diag"></pre>
+  </div>
+
+  <div id="aide" style="background:#fff3cd;border-radius:8px;padding:10px;display:none">
+    <strong>Problème d'accès à la caméra ?</strong>
+    <ul>
+      <li>Vérifiez que la page est ouverte en <strong>HTTPS</strong> ou <em>localhost</em>.</li>
+      <li>Autorisez l'accès à la caméra dans le navigateur.</li>
+      <li>Fermez les autres applications/onglets utilisant la caméra.</li>
+      <li>Rechargez la page après avoir changé les permissions.</li>
+    </ul>
+  </div>
+</main>
+
+<footer>
+  Auteur : Yann | Licence : GPLv3<br>
+  <a href="https://forge.apps.education.fr/Yann/adapte-ton-texte" target="_blank">Code disponible</a> ·
+  <a href="https://forge.apps.education.fr/Yann/adapte-ton-texte/-/issues" target="_blank">Déposer un ticket</a>
+</footer>
+
+<script>
+const DOM = {
+  btnDemarrer: document.getElementById('btnDemarrer'),
+  selectCamera: document.getElementById('selectCamera'),
+  btnToggleFacing: document.getElementById('btnToggleFacing'),
+  btnPleinEcran: document.getElementById('btnPleinEcran'),
+  btnCapture: document.getElementById('btnCapture'),
+  video: document.getElementById('video'),
+  videoBox: document.getElementById('videoBox'),
+  diagnostic: document.getElementById('diagnostic'),
+  etat: document.getElementById('etat'),
+  aide: document.getElementById('aide')
+};
+
+let ETAT = { stream:null, facingMode:'environment', devicesVideo:[], deviceId:null };
+
+// Logging simple
+function logDiag(msg){
+  console.log('[AdapteTonTexte] ' + msg);
+  const time = new Date().toLocaleTimeString();
+  DOM.diagnostic.textContent = time + ' — ' + msg + '\n' + DOM.diagnostic.textContent;
+}
+
+// Vérifie si HTTPS ou localhost
+function estContexteSecurise(){
+  return location.protocol==='https:' || location.hostname==='localhost' || location.hostname==='127.0.0.1';
+}
+
+function afficherErreurUtilisateur(message, showAide=false){
+  DOM.etat.innerHTML = '<span style="color:#b00020"><strong>Erreur :</strong></span> '+message;
+  if(showAide) DOM.aide.style.display='block';
+  logDiag('ERR: '+message);
+}
+
+async function enumererPeripheriquesVideo(){
+  if(!navigator.mediaDevices?.enumerateDevices) return [];
+  try{
+    const devices = await navigator.mediaDevices.enumerateDevices();
+    ETAT.devicesVideo = devices.filter(d=>d.kind==='videoinput');
+    logDiag('Périphériques vidéo détectés: '+ETAT.devicesVideo.length);
+    return ETAT.devicesVideo;
+  }catch(err){
+    logDiag('Erreur enumerateDevices: '+err.message);
+    return [];
+  }
+}
+
+function mettreAJourSelect(){
+  const sel = DOM.selectCamera;
+  const devices = ETAT.devicesVideo;
+  sel.innerHTML='';
+  if(devices.length===0){ sel.style.display='none'; return; }
+  sel.style.display='';
+  devices.forEach((d,i)=>{
+    const opt = document.createElement('option');
+    opt.value=d.deviceId; opt.textContent=d.label||('Caméra '+(i+1));
+    sel.appendChild(opt);
+  });
+  if(ETAT.deviceId) sel.value=ETAT.deviceId;
+}
+
+async function demarrerCamera(){
+  if(!estContexteSecurise()){ afficherErreurUtilisateur('La page doit être en HTTPS ou localhost.', true); return; }
+  const contraintes = { audio:false, video:ETAT.deviceId ? {deviceId:{exact:ETAT.deviceId}} : {facingMode:ETAT.facingMode} };
+  if(ETAT.stream) ETAT.stream.getTracks().forEach(t=>t.stop());
+  try{
+    const stream = await navigator.mediaDevices.getUserMedia(contraintes);
+    ETAT.stream = stream;
+    DOM.video.srcObject = stream;
+    DOM.etat.textContent = 'Caméra démarrée ('+(ETAT.deviceId?ETAT.deviceId:ETAT.facingMode)+')';
+    DOM.aide.style.display='none';
+    try{ await enumererPeripheriquesVideo(); mettreAJourSelect(); }catch(e){}
+  }catch(err){
+    if(err.name==='NotAllowedError'||err.name==='SecurityError') afficherErreurUtilisateur('Accès refusé. Autorisez la caméra.', true);
+    else if(err.name==='NotFoundError'||err.name==='OverconstrainedError') afficherErreurUtilisateur('Aucune caméra détectée.', true);
+    else if(err.name==='NotReadableError') afficherErreurUtilisateur('Caméra occupée par une autre application.', true);
+    else afficherErreurUtilisateur('Erreur inconnue: '+(err.message||err.name), true);
+  }
+}
+
+function basculerFacingMode(){ ETAT.deviceId=null; ETAT.facingMode=ETAT.facingMode==='environment'?'user':'environment'; demarrerCamera(); logDiag('Bascule caméra: '+ETAT.facingMode); }
+
+async function capturerPhoto(){
+  if(!DOM.video.videoWidth || !DOM.video.videoHeight){
+    await new Promise((resolve,reject)=>{
+      let t=setTimeout(()=>reject(new Error('Timeout loadedmetadata')),3500);
+      DOM.video.addEventListener('loadedmetadata',function h(){clearTimeout(t);DOM.video.removeEventListener('loadedmetadata',h);resolve();});
+    }).catch(err=>{ afficherErreurUtilisateur('Caméra non prête.'); throw err; });
+  }
+  const canvas=document.createElement('canvas'); canvas.width=DOM.video.videoWidth; canvas.height=DOM.video.videoHeight;
+  canvas.getContext('2d').drawImage(DOM.video,0,0,canvas.width,canvas.height);
+  const dataUrl = canvas.toDataURL('image/jpeg',0.9);
+  const w = window.open('about:blank','_blank');
+  if(w){ const img=w.document.createElement('img'); img.src=dataUrl; img.style.maxWidth='100%'; w.document.body.appendChild(img); } 
+  else { const link=document.createElement('a'); link.href=dataUrl; link.download='capture.jpg'; link.textContent='Télécharger la photo'; DOM.etat.innerHTML=''; DOM.etat.appendChild(link); }
+  logDiag('Photo capturée.');
+}
+
+function basculerPleinEcran(){
+  if(!document.fullscreenElement){ DOM.videoBox.requestFullscreen?.(); }
+  else document.exitFullscreen?.();
+}
+
+// Événements UI
+DOM.btnDemarrer.addEventListener('click',async()=>{
+  logDiag('Bouton Démarrer cliqué');
+  await enumererPeripheriquesVideo(); mettreAJourSelect(); demarrerCamera();
+});
+DOM.selectCamera.addEventListener('change',()=>{ ETAT.deviceId=DOM.selectCamera.value; demarrerCamera(); });
+DOM.btnToggleFacing.addEventListener('click',()=>{ basculerFacingMode(); });
+DOM.btnPleinEcran.addEventListener('click',()=>{ basculerPleinEcran(); });
+DOM.btnCapture.addEventListener('click',()=>{ capturerPhoto().catch(err=>logDiag('Erreur capture: '+err.message)); });
+
+window.addEventListener('load',()=>{ logDiag('App prête. Cliquez sur « Démarrer la caméra ».'); });
+window.addEventListener('beforeunload',()=>{ if(ETAT.stream) ETAT.stream.getTracks().forEach(t=>t.stop()); });
+</script>
+
+</body>
+</html>
